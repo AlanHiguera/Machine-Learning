@@ -351,6 +351,188 @@ def compare_credible_intervals(alpha_post, beta_post, alpha=0.05):
         'stats': {'mean': media, 'median': mediana, 'mode': moda, 'std': np.sqrt(varianza)}
     }
 
+def predictive_posterior(alpha_post, beta_post, x):
+    """
+    Calcula la predictiva a posteriori para nuevas observaciones
+    
+    Para distribución exponencial con posterior Gamma(α_post, β_post):
+    La predictiva a posteriori es una distribución Pareto generalizada:
+    f(x | datos) = (α_post * β_post^α_post) / (β_post + x)^(α_post + 1)
+    
+    Args:
+        alpha_post, beta_post: Parámetros de la posterior Gamma
+        x: Valores donde evaluar la predictiva (debe ser > 0)
+    
+    Returns:
+        Densidad predictiva a posteriori evaluada en x
+    """
+    # Asegurar que x > 0 (soporte de la distribución exponencial)
+    x = np.asarray(x)
+    result = np.zeros_like(x)
+    valid = x > 0
+    
+    result[valid] = (alpha_post * (beta_post ** alpha_post)) / \
+                   ((beta_post + x[valid]) ** (alpha_post + 1))
+    
+    return result
+
+def predictive_posterior_cdf(alpha_post, beta_post, x):
+    """
+    Calcula la función de distribución acumulada (CDF) de la predictiva a posteriori
+    
+    Para la predictiva a posteriori tipo Pareto:
+    F(x | datos) = 1 - (β_post / (β_post + x))^α_post
+    
+    Args:
+        alpha_post, beta_post: Parámetros de la posterior Gamma
+        x: Valores donde evaluar la CDF
+    
+    Returns:
+        CDF de la predictiva a posteriori evaluada en x
+    """
+    x = np.asarray(x)
+    result = np.zeros_like(x)
+    valid = x > 0
+    
+    result[valid] = 1 - (beta_post / (beta_post + x[valid])) ** alpha_post
+    
+    return result
+
+def predictive_posterior_quantile(alpha_post, beta_post, p):
+    """
+    Calcula los cuantiles de la predictiva a posteriori
+    
+    Para la predictiva tipo Pareto, el cuantil p es:
+    Q(p) = β_post * ((1 - p)^(-1/α_post) - 1)
+    
+    Args:
+        alpha_post, beta_post: Parámetros de la posterior Gamma
+        p: Probabilidad (0 < p < 1)
+    
+    Returns:
+        Cuantil correspondiente a la probabilidad p
+    """
+    p = np.asarray(p)
+    return beta_post * ((1 - p) ** (-1/alpha_post) - 1)
+
+def predictive_interval_equal_tails(alpha_post, beta_post, alpha=0.05):
+    """
+    Calcula el intervalo predictivo a posteriori de colas iguales
+    
+    Para α = 0.05 (95% de cobertura), calculamos los cuantiles 2.5% y 97.5%
+    de la distribución predictiva a posteriori
+    
+    Args:
+        alpha_post, beta_post: Parámetros de la posterior Gamma
+        alpha: Nivel de significancia (por defecto 0.05 para 95% cobertura)
+    
+    Returns:
+        tuple: (limite_inferior, limite_superior, probabilidad_cobertura)
+    """
+    # Cuantiles para colas iguales
+    lower_prob = alpha / 2          # 2.5% para α=0.05
+    upper_prob = 1 - alpha / 2      # 97.5% para α=0.05
+    
+    # Calcular los cuantiles usando la fórmula analítica
+    lower_limit = predictive_posterior_quantile(alpha_post, beta_post, lower_prob)
+    upper_limit = predictive_posterior_quantile(alpha_post, beta_post, upper_prob)
+    
+    # Verificar la probabilidad de cobertura
+    coverage_prob = (predictive_posterior_cdf(alpha_post, beta_post, upper_limit) - 
+                    predictive_posterior_cdf(alpha_post, beta_post, lower_limit))
+    
+    return lower_limit, upper_limit, coverage_prob
+
+def monte_carlo_predictive_interval(alpha_post, beta_post, alpha=0.05, n_samples=100000):
+    """
+    Calcula el intervalo predictivo a posteriori usando Monte Carlo
+    
+    Algoritmo:
+    1. Generar muestras de λ ~ Gamma(α_post, β_post)
+    2. Para cada λ_i, generar x_i ~ Exponencial(λ_i)
+    3. Calcular cuantiles empíricos de las muestras x_i
+    
+    Args:
+        alpha_post, beta_post: Parámetros de la posterior Gamma
+        alpha: Nivel de significancia
+        n_samples: Número de muestras Monte Carlo
+    
+    Returns:
+        tuple: (limite_inferior, limite_superior, muestras_predictivas)
+    """
+    # Paso 1: Generar muestras de la posterior de λ
+    lambda_samples = np.random.gamma(alpha_post, 1/beta_post, n_samples)
+    
+    # Paso 2: Para cada λ, generar una observación futura
+    future_observations = np.random.exponential(1/lambda_samples)
+    
+    # Paso 3: Calcular cuantiles empíricos
+    lower_prob = alpha / 2
+    upper_prob = 1 - alpha / 2
+    
+    lower_limit = np.percentile(future_observations, 100 * lower_prob)
+    upper_limit = np.percentile(future_observations, 100 * upper_prob)
+    
+    return lower_limit, upper_limit, future_observations
+
+def compare_predictive_intervals(alpha_post, beta_post, alpha=0.05):
+    """
+    Compara diferentes métodos para calcular intervalos predictivos a posteriori
+    """
+    print(f"\n{'='*70}")
+    print(f"INTERVALOS PREDICTIVOS A POSTERIORI ({100*(1-alpha):.0f}% de cobertura)")
+    print(f"{'='*70}")
+    
+    # Método 1: Solución analítica
+    analytical_lower, analytical_upper, analytical_coverage = \
+        predictive_interval_equal_tails(alpha_post, beta_post, alpha)
+    analytical_length = analytical_upper - analytical_lower
+    
+    print(f"\n1. MÉTODO ANALÍTICO (Colas iguales):")
+    print(f"   Cuantiles: {100*alpha/2:.1f}% y {100*(1-alpha/2):.1f}%")
+    print(f"   Límites: [{analytical_lower:.4f}, {analytical_upper:.4f}]")
+    print(f"   Longitud: {analytical_length:.4f}")
+    print(f"   Cobertura teórica: {100*analytical_coverage:.2f}%")
+    
+    # Método 2: Monte Carlo
+    mc_lower, mc_upper, mc_samples = \
+        monte_carlo_predictive_interval(alpha_post, beta_post, alpha, n_samples=50000)
+    mc_length = mc_upper - mc_lower
+    
+    print(f"\n2. MÉTODO MONTE CARLO:")
+    print(f"   Límites: [{mc_lower:.4f}, {mc_upper:.4f}]")
+    print(f"   Longitud: {mc_length:.4f}")
+    print(f"   Número de muestras: {len(mc_samples):,}")
+    
+    # Comparación
+    print(f"\n3. COMPARACIÓN DE MÉTODOS:")
+    print(f"   Diferencia en límite inferior: {abs(analytical_lower - mc_lower):.4f}")
+    print(f"   Diferencia en límite superior: {abs(analytical_upper - mc_upper):.4f}")
+    print(f"   Diferencia en longitud: {abs(analytical_length - mc_length):.4f}")
+    
+    # Estadísticas de la predictiva a posteriori
+    # Para la distribución tipo Pareto con parámetros (α_post, β_post):
+    # Media = β_post / (α_post - 1) si α_post > 1
+    # Varianza = β_post² * α_post / ((α_post - 1)² * (α_post - 2)) si α_post > 2
+    
+    if alpha_post > 1:
+        pred_mean = beta_post / (alpha_post - 1)
+        print(f"\n4. ESTADÍSTICAS DE LA PREDICTIVA A POSTERIORI:")
+        print(f"   Media teórica: {pred_mean:.4f}")
+        print(f"   Media empírica (MC): {np.mean(mc_samples):.4f}")
+        
+        if alpha_post > 2:
+            pred_var = (beta_post**2 * alpha_post) / ((alpha_post - 1)**2 * (alpha_post - 2))
+            pred_std = np.sqrt(pred_var)
+            print(f"   Desv. estándar teórica: {pred_std:.4f}")
+            print(f"   Desv. estándar empírica (MC): {np.std(mc_samples):.4f}")
+    
+    return {
+        'analytical': (analytical_lower, analytical_upper, analytical_length),
+        'monte_carlo': (mc_lower, mc_upper, mc_length),
+        'mc_samples': mc_samples
+    }
+
 # Ejemplo de uso
 if __name__ == "__main__":
     # Parámetros del problema
@@ -430,11 +612,14 @@ if __name__ == "__main__":
     # 7. Calcular intervalos de credibilidad
     credible_results = compare_credible_intervals(alpha_post, beta_post, alpha=0.05)
     
-    # 6. Visualización de la función de riesgo
-    plt.figure(figsize=(15, 10))
+    # 8. Calcular intervalos predictivos a posteriori
+    predictive_results = compare_predictive_intervals(alpha_post, beta_post, alpha=0.05)
+    
+    # 9. Visualización completa
+    plt.figure(figsize=(20, 15))
     
     # Subplot 1: Función de riesgo - Comparación analítica vs Monte Carlo
-    plt.subplot(2, 2, 1)
+    plt.subplot(2, 3, 1)
     a_vals = np.linspace(0.5, 4, 200)
     risks_analytical = [posterior_risk_L4(a, alpha_post, beta_post) for a in a_vals]
     
@@ -456,7 +641,7 @@ if __name__ == "__main__":
     plt.grid(True, alpha=0.3)
     
     # Subplot 2: Distribuciones prior y posterior con intervalos de credibilidad
-    plt.subplot(2, 2, 2)
+    plt.subplot(2, 3, 2)
     lambda_vals = np.linspace(0.1, 6, 200)
     
     prior_vals = stats.gamma.pdf(lambda_vals, alpha_prior, scale=1/beta_prior)
@@ -487,7 +672,7 @@ if __name__ == "__main__":
     plt.grid(True, alpha=0.3)
     
     # Subplot 3: Datos observados
-    plt.subplot(2, 2, 3)
+    plt.subplot(2, 3, 3)
     plt.hist(data, bins=15, density=True, alpha=0.7, color='skyblue', 
              label='Datos observados')
     
@@ -505,13 +690,80 @@ if __name__ == "__main__":
     plt.legend()
     plt.grid(True, alpha=0.3)
     
-    # Subplot 4: Predictiva a priori
-    plt.subplot(2, 2, 4)
-    plt.plot(x_vals, predictive_vals, 'purple', linewidth=2)
+    # Subplot 4: Predictiva a priori vs a posteriori
+    plt.subplot(2, 3, 4)
+    
+    # Predictiva a priori
+    plt.plot(x_vals, predictive_vals, 'purple', linewidth=2, label='Predictiva a Priori')
+    
+    # Predictiva a posteriori
+    predictive_post_vals = predictive_posterior(alpha_post, beta_post, x_vals)
+    plt.plot(x_vals, predictive_post_vals, 'red', linewidth=2, label='Predictiva a Posteriori')
+    
+    # Intervalos predictivos
+    pred_analytical = predictive_results['analytical']
+    pred_lower, pred_upper = pred_analytical[0], pred_analytical[1]
+    
+    plt.axvline(pred_lower, color='red', linestyle='--', alpha=0.7, 
+                label=f'IP 95%: [{pred_lower:.2f}, {pred_upper:.2f}]')
+    plt.axvline(pred_upper, color='red', linestyle='--', alpha=0.7)
+    
     plt.xlabel('x')
     plt.ylabel('Densidad predictiva')
-    plt.title('Predictiva a Priori')
+    plt.title('Comparación de Predictivas')
+    plt.legend(fontsize=8)
     plt.grid(True, alpha=0.3)
+    
+    # Subplot 5: Histograma de muestras predictivas Monte Carlo
+    plt.subplot(2, 3, 5)
+    mc_samples = predictive_results['mc_samples']
+    
+    plt.hist(mc_samples, bins=50, density=True, alpha=0.7, color='lightcoral', 
+             label='Muestras MC Predictivas')
+    
+    # Superponer la densidad teórica
+    x_pred = np.linspace(0, np.percentile(mc_samples, 99), 200)
+    y_pred = predictive_posterior(alpha_post, beta_post, x_pred)
+    plt.plot(x_pred, y_pred, 'darkred', linewidth=2, label='Densidad Teórica')
+    
+    # Marcar intervalos
+    pred_mc = predictive_results['monte_carlo']
+    mc_lower, mc_upper = pred_mc[0], pred_mc[1]
+    
+    plt.axvline(mc_lower, color='blue', linestyle=':', 
+                label=f'MC 95%: [{mc_lower:.2f}, {mc_upper:.2f}]')
+    plt.axvline(mc_upper, color='blue', linestyle=':', alpha=0.7)
+    
+    plt.xlabel('Futuras observaciones x')
+    plt.ylabel('Densidad')
+    plt.title('Intervalos Predictivos Monte Carlo')
+    plt.legend(fontsize=8)
+    plt.grid(True, alpha=0.3)
+    
+    # Subplot 6: Comparación de intervalos (credibilidad vs predictivos)
+    plt.subplot(2, 3, 6)
+    
+    # Crear un gráfico de barras comparativo
+    intervals = ['Credibilidad\n(λ)', 'Predictivo\n(futuras obs.)']
+    equal_tails_lengths = [credible_results['equal_tails'][2], predictive_results['analytical'][2]]
+    
+    bars = plt.bar(intervals, equal_tails_lengths, 
+                   color=['lightblue', 'lightcoral'], alpha=0.7)
+    
+    # Agregar valores en las barras
+    for i, (bar, length) in enumerate(zip(bars, equal_tails_lengths)):
+        plt.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.02,
+                f'{length:.3f}', ha='center', va='bottom', fontweight='bold')
+    
+    plt.ylabel('Longitud del Intervalo')
+    plt.title('Comparación: Longitud de Intervalos (95%)')
+    plt.grid(True, alpha=0.3, axis='y')
+    
+    # Agregar texto explicativo
+    plt.text(0.5, max(equal_tails_lengths) * 0.7, 
+             'Credibilidad: incertidumbre sobre λ\nPredictivo: incertidumbre sobre futuras obs.',
+             ha='center', va='center', fontsize=10, 
+             bbox=dict(boxstyle="round,pad=0.3", facecolor="lightyellow"))
     
     plt.tight_layout()
     plt.savefig('bayesian_analysis_L4.png', dpi=300, bbox_inches='tight')
